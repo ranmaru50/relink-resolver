@@ -202,6 +202,45 @@ final class Stage1JcsCanonicalizationTest extends TestCase
         $this->assertSame($expected, JcsCanonicalizer::canonicalize($input));
     }
 
+    /** @return Generator<string, array{string, string}> */
+    public static function binary64BoundaryProvider(): Generator
+    {
+        // ECMAScript Number::toString vectors; include the power of two and adjacent ULPs.
+        yield '3d2fffffffffffff' => ['3d2fffffffffffff', '5.684341886080801e-14'];
+        yield '3d30000000000000' => ['3d30000000000000', '5.684341886080802e-14'];
+        yield '3d30000000000001' => ['3d30000000000001', '5.684341886080803e-14'];
+        yield 'bd30000000000000' => ['bd30000000000000', '-5.684341886080802e-14'];
+        yield '0000000000000001' => ['0000000000000001', '5e-324'];
+        yield '000fffffffffffff' => ['000fffffffffffff', '2.225073858507201e-308'];
+        yield '0010000000000000' => ['0010000000000000', '2.2250738585072014e-308'];
+        yield '7fefffffffffffff' => ['7fefffffffffffff', '1.7976931348623157e+308'];
+        yield '43143ff3c1cb0959' => ['43143ff3c1cb0959', '1424953923781206.2'];
+    }
+
+    #[DataProvider('binary64BoundaryProvider')]
+    public function testBinary64BoundariesUseShortestEs262Form(string $bits, string $expected): void
+    {
+        $bytes = hex2bin($bits);
+        $this->assertNotFalse($bytes);
+        $unpacked = unpack('Evalue', $bytes);
+        $this->assertIsArray($unpacked);
+        $value = $unpacked['value'];
+        $this->assertIsFloat($value);
+        $this->assertSame($expected, JcsCanonicalizer::canonicalize($value));
+    }
+
+    public function testShortestSerializationDoesNotDependOnOrChangeIniPrecision(): void
+    {
+        $original = ini_set('serialize_precision', '3');
+        $this->assertNotFalse($original);
+        try {
+            $this->assertSame('5.684341886080802e-14', JcsCanonicalizer::canonicalize(2.0 ** -44));
+            $this->assertSame('3', ini_get('serialize_precision'));
+        } finally {
+            ini_set('serialize_precision', $original);
+        }
+    }
+
     public function testInfinityIsRejectedFailClosed(): void
     {
         $this->expectException(CanonicalizationException::class);

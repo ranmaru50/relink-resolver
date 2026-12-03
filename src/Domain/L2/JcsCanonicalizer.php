@@ -158,8 +158,8 @@ final class JcsCanonicalizer
      * n（仮数倍値の小数点位置）と k（有効 digits 数）で形式を決める：
      *   k <= n <= 21      → 整数形式（digits + zeros）
      *   1 <= n <= 21      → 小数点形式（digits.split(n)）
-     *   -3 <= n <= 0      → 0. + zeros + digits
-     *   n >= 22 または n <= -4 → 指数形式 d(.digits)e±E
+     *   -5 <= n <= 0      → 0. + zeros + digits
+     *   n >= 22 または n <= -6 → 指数形式 d(.digits)e±E
      * （例：0.0001 → "0.0001"、1e-5 → "1e-5"、1e21 → "1e+21"）。
      */
     private static function encodeFloat(float $value): string
@@ -177,23 +177,36 @@ final class JcsCanonicalizer
             return '-' . self::encodeFloat(-$value);
         }
 
-        $formatted = null;
-        for ($precision = 0; $precision <= 17; $precision++) {
-            $candidate = sprintf('%.' . $precision . 'E', $value);
-            if ((float) $candidate === $value) {
-                $formatted = $candidate;
-                break;
-            }
-        }
-        if ($formatted === null) {
-            throw new CanonicalizationException('float has no shortest round-trip form');
+        // serialize_precision=-1 selects Zend's shortest round-trip dtoa mode.
+        // Unlike trying one rounded candidate per precision, it considers both
+        // sides of the binary64 rounding interval, including at powers of two.
+        $oldPrecision = ini_get('serialize_precision');
+        if ($oldPrecision === false || ($oldPrecision !== '-1' && ini_set('serialize_precision', '-1') === false)) {
+            throw new CanonicalizationException('cannot select shortest float serialization');
         }
 
-        [$mantissa, $exponentPart] = explode('E', $formatted);
-        $digits = rtrim(str_replace('.', '', $mantissa), '0');
-        $digits = $digits === '' ? '0' : $digits;
+        try {
+            $formatted = json_encode($value);
+        } finally {
+            if ($oldPrecision !== '-1') {
+                ini_set('serialize_precision', $oldPrecision);
+            }
+        }
+        if ($formatted === false) {
+            throw new CanonicalizationException('float could not be serialized');
+        }
+
+        // Keep the shortest digits but apply ECMAScript's notation thresholds,
+        // which differ from PHP's JSON number formatting.
+        $parts = explode('e', $formatted, 2);
+        $mantissa = $parts[0];
+        $point = strpos($mantissa, '.');
+        $rawDigits = str_replace('.', '', $mantissa);
+        $significant = ltrim($rawDigits, '0');
+        $digits = rtrim($significant, '0');
         $k = strlen($digits);
-        $n = (int) $exponentPart + 1;
+        $n = ($point === false ? strlen($rawDigits) : $point)
+            - (strlen($rawDigits) - strlen($significant)) + (int) ($parts[1] ?? '0');
 
         if ($k <= $n && $n <= 21) {
             return $digits . str_repeat('0', $n - $k);
