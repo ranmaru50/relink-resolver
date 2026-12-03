@@ -18,6 +18,7 @@ use Relink\Resolver\Domain\L2\VerificationMode;
 use Relink\Resolver\Domain\L2\VerificationResult;
 use Relink\Resolver\Domain\L2\Verdict;
 use Relink\Resolver\Domain\L2\VerifierState;
+use Relink\Resolver\Domain\L2\WireStatement;
 use L2Fixtures;
 
 require_once __DIR__ . '/Stage2TestSupport.php';
@@ -173,6 +174,39 @@ final class Stage2StatementVerifierTest extends TestCase
 
         $this->assertTrue($result->isVerified());
         $this->assertSame(Verdict::VERIFIED, $result->verdict());
+    }
+
+    /** L2-VER-046: a signed extension uses the shortest binary64 wire representation. */
+    public function testSignedBinary64BoundaryExtensionRequiresCanonicalWire(): void
+    {
+        $state = Stage2TestSupport::walkState(['Record0', 'Record1', 'Record2', 'Record3']);
+        $verifier = Stage2TestSupport::verifier();
+        $raw = Stage2TestSupport::vector('S7')['canonical'];
+        $canonical = str_replace('"generation":', '"extDemo":5.684341886080802e-14,"generation":', $raw);
+        $nonCanonical = str_replace('"generation":', '"extDemo":5.6843418860808015e-14,"generation":', $raw);
+
+        $canonicalWire = Stage2TestSupport::wireFromRawPayload($canonical, 3);
+        $this->assertSame($canonical, WireStatement::parse($canonicalWire)->canonicalPayloadOctets());
+        $this->assertSame(Verdict::VERIFIED, $verifier->verify($canonicalWire, $state, Stage2TestSupport::T)->verdict());
+
+        $nonCanonicalWire = Stage2TestSupport::wireFromRawPayload($nonCanonical, 3);
+        $result = $verifier->verify($nonCanonicalWire, $state, Stage2TestSupport::T);
+        $this->assertSame(Verdict::INVALID, $result->verdict());
+        $this->assertSame(1, $result->phase());
+    }
+
+    /** L2-VER-046: RFC 8785 rejects non-finite values at wire validation. */
+    public function testOutOfRangeExtensionNumberIsInvalidAtPhase1(): void
+    {
+        $state = Stage2TestSupport::walkState(['Record0', 'Record1', 'Record2', 'Record3']);
+        $vector = Stage2TestSupport::vector('S7');
+        $raw = str_replace('"generation":', '"extDemo":1e400,"generation":', $vector['canonical']);
+        $wire = L2Fixtures::envelope($raw, $vector['signature']);
+
+        $result = Stage2TestSupport::verifier()->verify($wire, $state, Stage2TestSupport::T);
+
+        $this->assertSame(Verdict::INVALID, $result->verdict());
+        $this->assertSame(1, $result->phase());
     }
 
     /** L2-VER-004: anchorId mismatch is ANCHOR_MISMATCH at phase 2, never INVALID. */

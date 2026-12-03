@@ -16,7 +16,8 @@ final class JcsCanonicalizer
      *
      * 整数は binary64 (IEEE-754 double) の値として ES262 Number#toString の最短形式で
      * 出力する（RFC 8785 §3.2.2.3: すべての JSON 数値は double として扱う）。
-     * 空の連想配列（PHP では空オブジェクト {} のデコード結果）は空リスト [] とみなす。
+     * 空の PHP 配列は [] として扱う。wire parser が JSON オブジェクトとして保持した
+     * JcsObject は、空の場合も {} として出力する。
      *
      * @param mixed $value
      *
@@ -160,7 +161,7 @@ final class JcsCanonicalizer
      *   1 <= n <= 21      → 小数点形式（digits.split(n)）
      *   -5 <= n <= 0      → 0. + zeros + digits
      *   n >= 22 または n <= -6 → 指数形式 d(.digits)e±E
-     * （例：0.0001 → "0.0001"、1e-5 → "1e-5"、1e21 → "1e+21"）。
+     * （例：1e-5 → "0.00001"、1e-7 → "1e-7"、1e21 → "1e+21"）。
      */
     private static function encodeFloat(float $value): string
     {

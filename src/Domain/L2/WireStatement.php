@@ -111,7 +111,15 @@ final class WireStatement
             throw new WireStatementException('payload decoded to a non-object value');
         }
 
-        $canonical = JcsCanonicalizer::canonicalize($payload);
+        try {
+            $canonical = JcsCanonicalizer::canonicalize($payload);
+        } catch (CanonicalizationException $exception) {
+            throw new WireStatementException(
+                'payload cannot be JCS canonicalized: ' . $exception->getMessage(),
+                0,
+                $exception
+            );
+        }
         if ($canonical !== $rawPayload) {
             throw new WireStatementException('payload is not JCS canonical on the wire');
         }
